@@ -1,10 +1,8 @@
 """Twice-daily GTA VI runner watch: releases, tracked issues, portwatch stability metrics."""
 
-import os
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-import httpx
 from pydantic import BaseModel, Field
 
 from mistralai.workflows import activity, workflow
@@ -124,6 +122,8 @@ def _parse_dt(value: Any) -> datetime | None:
 
 @activity()
 async def fetch_runner_watch_data(window_hours: int) -> WatchData:
+    import httpx
+
     now = datetime.now(timezone.utc)
     window = timedelta(hours=window_hours)
     data = WatchData()
@@ -233,6 +233,10 @@ async def fetch_runner_watch_data(window_hours: int) -> WatchData:
 
 @activity(retry_policy_max_attempts=1)
 async def send_telegram_message(chat_id: str, text: str) -> TelegramResult:
+    import os
+
+    import httpx
+
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
     if not token:
         return TelegramResult(sent=False, detail="TELEGRAM_BOT_TOKEN is not set")
