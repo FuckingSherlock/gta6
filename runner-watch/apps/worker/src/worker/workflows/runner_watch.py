@@ -145,7 +145,7 @@ async def fetch_runner_watch_data(window_hours: int) -> WatchData:
                         is_recent=published is not None and now - published <= window,
                         cache_label=_cache_label(body),
                         matched_keywords=_match_keywords(f"{rel.get('name') or ''}\n{body}"),
-                        notes_excerpt=" ".join(body.split())[:400],
+                        notes_excerpt=" ".join(body.split())[:200],
                     )
                 )
         except httpx.HTTPError:
@@ -241,27 +241,42 @@ async def send_telegram_message(chat_id: str, text: str) -> TelegramResult:
     if not token:
         return TelegramResult(sent=False, detail="TELEGRAM_BOT_TOKEN is not set")
     url = f"{TELEGRAM_API}/bot{token}/sendMessage"
-    payload = {
-        "chat_id": chat_id,
-        "text": text,
-        "parse_mode": "HTML",
-        "disable_web_page_preview": True,
-    }
+
+    chunks: list[str] = []
+    current = ""
+    for line in text.split("\n"):
+        if len(current) + len(line) + 1 > 3900:
+            chunks.append(current)
+            current = line
+        else:
+            current = f"{current}\n{line}" if current else line
+    if current:
+        chunks.append(current)
+
     async with httpx.AsyncClient(timeout=30) as client:
-        try:
-            resp = await client.post(url, json=payload)
-            body = resp.json()
-        except (httpx.HTTPError, ValueError) as exc:
-            return TelegramResult(sent=False, detail=f"telegram request failed: {exc}")
-    if resp.status_code != 200 or not body.get("ok"):
-        return TelegramResult(sent=False, detail=f"telegram error {resp.status_code}: {str(body)[:200]}")
-    return TelegramResult(sent=True, detail="delivered")
+        for chunk in chunks:
+            payload = {
+                "chat_id": chat_id,
+                "text": chunk,
+                "parse_mode": "HTML",
+                "disable_web_page_preview": True,
+            }
+            try:
+                resp = await client.post(url, json=payload)
+                body = resp.json()
+            except (httpx.HTTPError, ValueError) as exc:
+                return TelegramResult(sent=False, detail=f"telegram request failed: {exc}")
+            if resp.status_code != 200 or not body.get("ok"):
+                return TelegramResult(
+                    sent=False, detail=f"telegram error {resp.status_code}: {str(body)[:200]}"
+                )
+    return TelegramResult(sent=True, detail=f"delivered in {len(chunks)} message(s)")
 
 
 def compose_report(data: WatchData) -> str:
     lines: list[str] = ["<b>GTA VI runners — дайджест обновлений</b>", ""]
 
-    recent = [r for r in data.releases if r.is_recent]
+    recent = [r for r in data.releases if r.is_recent][:6]
     lines.append(f"<b>larp ({LARP_REPO})</b>")
     if recent:
         for rel in recent:
@@ -270,9 +285,12 @@ def compose_report(data: WatchData) -> str:
             if rel.cache_label:
                 lines.append(f"   кэш-лейбл: {rel.cache_label}")
             if rel.matched_keywords:
-                lines.append(f"   🔎 по теме стабильности/диска: {', '.join(rel.matched_keywords)}")
+                lines.append(f"   🔎 по теме стабильности/диска: {', '.join(rel.matched_keywords[:6])}")
             if rel.notes_excerpt:
                 lines.append(f"   {rel.notes_excerpt}")
+        skipped = sum(1 for r in data.releases if r.is_recent) - len(recent)
+        if skipped > 0:
+            lines.append(f"   …и ещё {skipped} релизов за окно (все: {LARP_RELEASES_URL})")
     else:
         latest = data.releases[0] if data.releases else None
         if latest:
